@@ -6,29 +6,30 @@ import { join } from 'node:path';
 import fs from 'fs/promises';
 import { vi } from 'vitest';
 import { existsSync } from 'node:fs';
+import SwaggerParser from '@apidevtools/swagger-parser';
 
 // Fake eventcatalog config
 const config = {};
 
 let catalogDir: string;
+let catalogRun = 0;
 const openAPIExamples = join(__dirname, 'openapi-files');
 
 describe('OpenAPI EventCatalog Plugin', () => {
   beforeEach(async () => {
-    catalogDir = join(__dirname, 'catalog') || '';
-    const exists = await fs
-      .access(catalogDir)
-      .then(() => true)
-      .catch(() => false);
-    if (exists) {
-      await fs.rm(catalogDir, { recursive: true });
+    // A new directory each test. Recreating one path can reuse the same inode and
+    // mtime, and the SDK file cache then treats the empty catalog as the previous one.
+    const catalogRoot = join(__dirname, 'catalog');
+    if (catalogRun === 0) {
+      await fs.rm(catalogRoot, { recursive: true, force: true });
     }
+    catalogDir = join(catalogRoot, String(++catalogRun));
     await fs.mkdir(catalogDir, { recursive: true });
     process.env.PROJECT_DIR = catalogDir;
   });
 
   afterEach(async () => {
-    await fs.rm(join(catalogDir), { recursive: true });
+    await fs.rm(catalogDir, { recursive: true, force: true });
   });
 
   describe('service generation', () => {
@@ -2341,6 +2342,59 @@ describe('OpenAPI EventCatalog Plugin', () => {
       expect(parsedSchema.properties.definition.properties.resourceId.type).toEqual('string');
       expect(detailEffect.properties.changes.properties.isHidden.type).toEqual('boolean');
       expect(detailEffect.oneOf[0].allOf[0]).toEqual('[Circular]');
+    });
+
+    it('when saveParsedSpecFile is true, a YAML spec with circular $refs is saved as a valid parsed spec', async () => {
+      await plugin(config, {
+        services: [{ path: join(openAPIExamples, 'circlular-ref.yml'), id: 'circular-ref-service' }],
+        saveParsedSpecFile: true,
+      });
+
+      const specPath = join(catalogDir, 'services', 'circular-ref-service', 'circlular-ref.yml');
+      const parsed = (await SwaggerParser.parse(specPath)) as any;
+
+      expect(parsed.components.schemas.Employee.properties.manager).toEqual({
+        $ref: '#/components/schemas/Employee',
+      });
+      expect(parsed.paths['/employees'].get.responses['200'].content['application/json'].schema.items.properties.manager).toEqual(
+        {
+          $ref: '#/components/schemas/Employee',
+        }
+      );
+
+      // Message schemas still mark the cycle; only the saved spec file is rewritten as a $ref.
+      const schema = await fs.readFile(
+        join(catalogDir, 'services', 'circular-ref-service', 'queries', 'employees-api_GET_employees', 'response-200.json'),
+        'utf8'
+      );
+      expect(schema).toContain('"[Circular]"');
+
+      await expect(SwaggerParser.validate(specPath)).resolves.toBeDefined();
+    });
+
+    it('when saveParsedSpecFile is true, a JSON spec with circular $refs is saved as a valid parsed spec', async () => {
+      await plugin(config, {
+        services: [{ path: join(openAPIExamples, 'circular-request-body.json'), id: 'circular-request-body-service' }],
+        saveParsedSpecFile: true,
+      });
+
+      const specPath = join(catalogDir, 'services', 'circular-request-body-service', 'circular-request-body.json');
+      const parsed = (await SwaggerParser.parse(specPath)) as any;
+
+      expect(parsed.components.schemas.DetailEffect.oneOf[0].allOf[0]).toEqual({
+        $ref: '#/components/schemas/DetailEffect',
+      });
+      expect(parsed.components.schemas.DetailHiddenEffect.allOf[0].oneOf[0]).toEqual({
+        $ref: '#/components/schemas/DetailHiddenEffect',
+      });
+
+      const schema = await fs.readFile(
+        join(catalogDir, 'services', 'circular-request-body-service', 'queries', 'createOperation', 'request-body.json'),
+        'utf8'
+      );
+      expect(schema).toContain('"[Circular]"');
+
+      await expect(SwaggerParser.validate(specPath)).resolves.toBeDefined();
     });
 
     describe('persisted data', () => {
