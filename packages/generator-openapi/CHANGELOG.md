@@ -1,5 +1,13 @@
 # @eventcatalog/generator-openapi
 
+## 9.1.3
+
+### Patch Changes
+
+- 6b97657: Include responses without a body (e.g. a `416` that only declares headers) in the generated operation docs and `operation.statusCodes`. Response descriptions and headers are now rendered, and a schema is only shown when the response declares one (fixes #470)
+- bbd84a7: Fix a crash when `saveParsedSpecFile` is true and the OpenAPI document contains circular `$ref`s. Dereferenced specs are serialized safely, with cycles written as `$ref`s back to their components instead of overflowing `yaml.dump` or `JSON.stringify`.
+- 966d561: Keep the `operation` frontmatter (method, path and status codes) on messages generated from `HEAD` and `OPTIONS` operations, and accept `QUERY` in `httpMethodsToMessages`
+
 ## 9.1.2
 
 ### Patch Changes
