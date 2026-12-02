@@ -1,6 +1,14 @@
 import { OpenAPI } from 'openapi-types';
 import { getSchemasByOperationId } from './openapi';
-import { Message, MessageIdConfig, OpenAPIOperation, OpenAPIParameter, Operation } from '../types';
+import {
+  Message,
+  MessageIdConfig,
+  OpenAPIHeader,
+  OpenAPIOperation,
+  OpenAPIParameter,
+  OpenAPIResponseDetails,
+  Operation,
+} from '../types';
 import slugify from 'slugify';
 import type { HTTP_METHOD } from '../index';
 
@@ -21,6 +29,26 @@ const markdownForParameters = (parameters: OpenAPIParameter[]) => {
   return markdown;
 };
 
+const markdownForResponseHeaders = (headers: { [name: string]: OpenAPIHeader }) => {
+  let markdown = '\n**Headers**\n';
+
+  for (const [name, header] of Object.entries(headers)) {
+    markdown += `- **${name}**`;
+    if (header?.schema?.type) {
+      markdown += ` (${header.schema.type})`;
+    }
+    if (header?.required) {
+      markdown += ' (required)';
+    }
+    if (header?.description) {
+      markdown += `: ${escapeSpecialCharactersThatBreakMarkdown(header.description)}`;
+    }
+    markdown += '\n';
+  }
+
+  return markdown + '\n';
+};
+
 export const markdownForResponses = (openAPIOperation: OpenAPIOperation) => {
   let markdown = '### Responses\n\n';
 
@@ -38,7 +66,13 @@ export const markdownForResponses = (openAPIOperation: OpenAPIOperation) => {
     }
   };
 
-  for (const [statusCode, content] of Object.entries(openAPIOperation.responses as any)) {
+  const bodies = (openAPIOperation.responses || {}) as Record<string, any>;
+  // Fall back to the body map when response details are not available
+  const details: Record<string, OpenAPIResponseDetails> =
+    openAPIOperation.responseDetails || Object.fromEntries(Object.keys(bodies).map((code) => [code, {}]));
+
+  for (const [statusCode, detail] of Object.entries(details)) {
+    const content = bodies[statusCode];
     const color = getStatusCodeColor(statusCode);
     const statusText =
       {
@@ -65,13 +99,20 @@ export const markdownForResponses = (openAPIOperation: OpenAPIOperation) => {
 
     markdown += `#### <span className="text-${color}-500">${statusCode}${statusText ? ` ${statusText}` : ''}</span>\n`;
 
-    // Add description if available
-    if ((content as any).description) {
-      markdown += `${escapeSpecialCharactersThatBreakMarkdown((content as any).description)}\n`;
+    // Add description if available (prefer the response description, fall back to the body schema description)
+    const description = detail.description || content?.description;
+    if (description) {
+      markdown += `${escapeSpecialCharactersThatBreakMarkdown(description)}\n`;
     }
 
-    // Add schema viewer or JSON content
-    if ((content as any).isSchema) {
+    if (detail.headers) {
+      markdown += markdownForResponseHeaders(detail.headers);
+    }
+
+    // Add schema viewer or JSON content, only when the response declares a body
+    if (!content) {
+      markdown += '\n';
+    } else if (content.isSchema) {
       markdown += `<SchemaViewer file="response-${statusCode}.json" maxHeight="500" id="response-${statusCode}" />\n\n`;
     } else {
       markdown += `\`\`\`json\n${JSON.stringify(content, null, 2)}\n\`\`\`\n\n`;
@@ -229,9 +270,8 @@ export const buildMessage = async (
   let operationFrontmatter: { method?: HTTP_METHOD; path?: string; statusCodes?: string[] } | undefined;
 
   if (isOperationMethod(operationMethod)) {
-    const statusCodes = requestBodiesAndResponses?.responses
-      ? Object.keys(requestBodiesAndResponses.responses).filter((code) => code !== 'default')
-      : [];
+    // Use every declared response (not just those with a body) so bodyless responses like 416 are included
+    const statusCodes = Object.keys(requestBodiesAndResponses?.responseDetails || {}).filter((code) => code !== 'default');
 
     operationFrontmatter = {
       method: operationMethod,
