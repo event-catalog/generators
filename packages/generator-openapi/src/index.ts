@@ -717,10 +717,107 @@ const processMessagesForOpenAPISpec = async (
   return { receives, sends, allGeneratedMessages };
 };
 
+const encodeJsonPointerToken = (token: string) => token.replace(/~/g, '~0').replace(/\//g, '~1');
+
+/**
+ * Map objects in the dereferenced document to JSON pointers so a cycle can be
+ * rewritten as a `$ref` (for example `#/components/schemas/Employee`).
+ *
+ * Named components are recorded first. Dereferencing reuses one object for every
+ * `$ref` to a component, so the same schema is also inlined under paths; keeping
+ * the component pointer makes the rewritten cycle point back at the component.
+ */
+const indexComponentPointers = (document: unknown): WeakMap<object, string> => {
+  const pointers = new WeakMap<object, string>();
+  if (typeof document !== 'object' || document === null) return pointers;
+
+  const components = (document as { components?: unknown }).components;
+  if (typeof components === 'object' && components !== null) {
+    const sections = Object.entries(components as Record<string, unknown>).sort(([a], [b]) => {
+      if (a === 'schemas') return -1;
+      if (b === 'schemas') return 1;
+      return 0;
+    });
+
+    for (const [section, entries] of sections) {
+      if (typeof entries !== 'object' || entries === null) continue;
+      for (const [name, schema] of Object.entries(entries)) {
+        if (typeof schema === 'object' && schema !== null && !pointers.has(schema)) {
+          pointers.set(schema, `#/components/${encodeJsonPointerToken(section)}/${encodeJsonPointerToken(name)}`);
+        }
+      }
+    }
+
+    const seen = new WeakSet<object>();
+    const visit = (value: unknown, pointer: string) => {
+      if (typeof value !== 'object' || value === null || seen.has(value)) return;
+      seen.add(value);
+      if (!pointers.has(value)) pointers.set(value, pointer);
+
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => visit(item, `${pointer}/${index}`));
+        return;
+      }
+
+      for (const [key, item] of Object.entries(value)) {
+        visit(item, `${pointer}/${encodeJsonPointerToken(key)}`);
+      }
+    };
+
+    for (const [section, entries] of sections) {
+      visit(entries, `#/components/${encodeJsonPointerToken(section)}`);
+    }
+    visit(document, '#');
+  }
+
+  return pointers;
+};
+
+/**
+ * Deep copy that breaks circular references while preserving shared (non-circular)
+ * references. A true cycle is replaced with a `$ref` back to the component the
+ * object came from. Dereferenced OpenAPI documents also share schema objects that
+ * are not cycles (the same schema inlined on several operations and under
+ * `components`). Those stay inlined so `saveParsedSpecFile` still writes a fully
+ * resolved spec.
+ *
+ * Ancestors on the current path are tracked rather than every object seen, matching
+ * the AsyncAPI generator. Replacing every repeated object with a `$ref` would change
+ * documents that have no cycles.
+ */
+const breakCircularReferences = (
+  value: unknown,
+  ancestors: WeakSet<object> = new WeakSet(),
+  pointers?: WeakMap<object, string>
+): unknown => {
+  if (typeof value !== 'object' || value === null) return value;
+
+  if (ancestors.has(value)) {
+    return { $ref: pointers?.get(value) ?? '#' };
+  }
+
+  ancestors.add(value);
+
+  let result: unknown;
+  if (Array.isArray(value)) {
+    result = value.map((item) => breakCircularReferences(item, ancestors, pointers));
+  } else {
+    const obj: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      obj[key] = breakCircularReferences(item, ancestors, pointers);
+    }
+    result = obj;
+  }
+
+  ancestors.delete(value);
+  return result;
+};
+
 const getParsedSpecFile = (service: Service, document: OpenAPI.Document) => {
   const specPath = service.path as string;
   const isSpecFileJSON = specPath.endsWith('.json');
-  return isSpecFileJSON ? JSON.stringify(document, null, 2) : yaml.dump(document, { noRefs: true });
+  const acyclicDocument = breakCircularReferences(document, new WeakSet(), indexComponentPointers(document));
+  return isSpecFileJSON ? JSON.stringify(acyclicDocument, null, 2) : yaml.dump(acyclicDocument, { noRefs: true });
 };
 
 const getRawSpecFile = async (service: Service) => {
