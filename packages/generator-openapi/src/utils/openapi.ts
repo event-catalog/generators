@@ -1,5 +1,5 @@
 import SwaggerParser from '@apidevtools/swagger-parser';
-import { OpenAPIDocument, OpenAPIOperation, OpenAPIParameter, Operation } from '../types';
+import { OpenAPIDocument, OpenAPIOperation, OpenAPIParameter, OpenAPIResponseDetails, Operation } from '../types';
 import { HTTP_METHOD, HTTP_METHOD_TO_MESSAGE_TYPE } from '../index';
 const DEFAULT_MESSAGE_TYPE = 'query';
 
@@ -55,10 +55,12 @@ export async function getSchemasByOperationId(
       parameters: OpenAPIParameter[];
       requestBody: any;
       responses: { [statusCode: string]: any };
+      responseDetails: { [statusCode: string]: OpenAPIResponseDetails };
     } = {
       parameters: [],
       requestBody: null,
       responses: {},
+      responseDetails: {},
     };
 
     // Iterate through paths and operations
@@ -91,6 +93,12 @@ export async function getSchemasByOperationId(
           // Extract response schemas (clone to avoid mutating the original document)
           if (typedOperation.responses) {
             for (const [statusCode, response] of Object.entries(typedOperation.responses)) {
+              // Record every declared response, even when it has no body (e.g. a 416 with only headers)
+              schemas.responseDetails[statusCode] = {
+                ...(response.description ? { description: response.description } : {}),
+                ...(response.headers && Object.keys(response.headers).length > 0 ? { headers: response.headers } : {}),
+              };
+
               if (response.content) {
                 const contentType = Object.keys(response.content)[0];
                 if (contentType) {

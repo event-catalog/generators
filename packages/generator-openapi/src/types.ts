@@ -90,6 +90,17 @@ export interface OpenAPIMediaType {
   examples?: { [name: string]: { summary?: string; value: any } };
 }
 
+export interface OpenAPIHeader {
+  description?: string;
+  required?: boolean;
+  schema?: any;
+}
+
+export interface OpenAPIResponseDetails {
+  description?: string;
+  headers?: { [name: string]: OpenAPIHeader };
+}
+
 export interface OpenAPIOperation {
   operationId?: string;
   parameters?: OpenAPIParameter[];
@@ -101,11 +112,15 @@ export interface OpenAPIOperation {
   responses?: {
     [statusCode: string]: {
       isSchema?: boolean;
+      description?: string;
+      headers?: { [name: string]: OpenAPIHeader };
       content?: {
         [contentType: string]: OpenAPIMediaType;
       };
     };
   };
+  // Every response declared on the operation (including bodyless ones), keyed by status code in spec order
+  responseDetails?: { [statusCode: string]: OpenAPIResponseDetails };
 }
 
 export interface OpenAPIPathItem {

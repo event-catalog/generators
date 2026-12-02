@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info:
+  title: File Download API
+  version: 1.0.0
+paths:
+  /files:
+    get:
+      operationId: getFile
+      summary: Download a file
+      responses:
+        '200':
+          description: Complete file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '416':
+          description: The requested byte range cannot be satisfied.
+          headers:
+            Content-Range:
+              description: The range of the full file
+              schema:
+                type: string
+              example: 'bytes */1024'

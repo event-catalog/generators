@@ -1400,7 +1400,7 @@ describe('OpenAPI EventCatalog Plugin', () => {
         expect(event.markdown).toContain('e.g. `petId,asc`.');
       });
 
-      it('if a response schema description has angle brackets, they are escaped in the markdown', async () => {
+      it('if a response description has angle brackets, they are escaped in the markdown', async () => {
         const { getEvent } = utils(catalogDir);
 
         await plugin(config, {
@@ -1753,7 +1753,11 @@ describe('OpenAPI EventCatalog Plugin', () => {
 
           expect(command.markdown).toContain(`### Responses
 
+#### <span className="text-green-500">201 Created</span>
+Null response
+
 #### <span className="text-gray-500">default</span>
+unexpected error
 <SchemaViewer file="response-default.json" maxHeight="500" id="response-default" />`);
         });
 
@@ -1923,6 +1927,7 @@ describe('OpenAPI EventCatalog Plugin', () => {
           expect((command as any).operation).toEqual({
             method: 'POST',
             path: '/pets',
+            statusCodes: ['201'],
           });
         });
 
@@ -1964,7 +1969,7 @@ describe('OpenAPI EventCatalog Plugin', () => {
           expect((command as any).operation).toEqual({
             method: 'DELETE',
             path: '/pets/{petId}',
-            statusCodes: ['400', '404'],
+            statusCodes: ['204', '400', '404'],
           });
         });
 
@@ -1993,6 +1998,7 @@ describe('OpenAPI EventCatalog Plugin', () => {
           expect((command as any).operation).toEqual({
             method: 'POST',
             path: '/pets',
+            statusCodes: ['201'],
           });
         });
 
@@ -2006,6 +2012,7 @@ describe('OpenAPI EventCatalog Plugin', () => {
           expect((event as any).operation).toEqual({
             method: 'POST',
             path: '/pets/{petId}/adopted',
+            statusCodes: ['200'],
           });
         });
 
@@ -2033,9 +2040,9 @@ describe('OpenAPI EventCatalog Plugin', () => {
           const head = await getQuery('checkBooks');
           const options = await getQuery('describeBooks');
 
-          // Their responses have no body, so there are no statusCodes
-          expect((head as any).operation).toEqual({ method: 'HEAD', path: '/books' });
-          expect((options as any).operation).toEqual({ method: 'OPTIONS', path: '/books' });
+          // Their responses have no body, but the declared status codes are still included
+          expect((head as any).operation).toEqual({ method: 'HEAD', path: '/books', statusCodes: ['200'] });
+          expect((options as any).operation).toEqual({ method: 'OPTIONS', path: '/books', statusCodes: ['204'] });
         });
 
         it('QUERY operations include the operation frontmatter with method, path, and statusCodes', async () => {
@@ -2935,11 +2942,60 @@ describe('OpenAPI EventCatalog Plugin', () => {
         expect(getItem).toBeDefined();
         expect(getItem?.id).toEqual('getItem');
 
-        // The 200 and 400 responses have valid schemas so statusCodes should include them.
-        // The 416 response with content: {} should be skipped (no schema extracted).
-        expect(listItems?.operation?.statusCodes).toContain('200');
-        expect(listItems?.operation?.statusCodes).toContain('400');
-        expect(listItems?.operation?.statusCodes).not.toContain('416');
+        // Every declared response is included, even those without a body (content: {} or no content)
+        expect(listItems?.operation?.statusCodes).toEqual(['200', '400', '416']);
+        expect(createItem?.operation?.statusCodes).toEqual(['201', '500']);
+        expect(getItem?.operation?.statusCodes).toEqual(['200', '404', '416']);
+      });
+    });
+
+    // Regression test for https://github.com/event-catalog/generators/issues/470
+    describe('responses without a body', () => {
+      it('includes bodyless responses in the operation statusCodes', async () => {
+        const { getQuery } = utils(catalogDir);
+
+        await plugin(config, {
+          services: [{ path: join(openAPIExamples, 'bodyless-responses.yml'), id: 'file-api' }],
+        });
+
+        const query = await getQuery('getFile');
+
+        expect((query as any).operation).toEqual({
+          method: 'GET',
+          path: '/files',
+          statusCodes: ['200', '416'],
+        });
+      });
+
+      it('renders the description and headers of bodyless responses, and only shows a schema when the response has a body', async () => {
+        const { getQuery } = utils(catalogDir);
+
+        await plugin(config, {
+          services: [{ path: join(openAPIExamples, 'bodyless-responses.yml'), id: 'file-api' }],
+        });
+
+        const query = await getQuery('getFile');
+
+        expect(query.markdown).toContain(`#### <span className="text-green-500">200 OK</span>
+Complete file
+<SchemaViewer file="response-200.json" maxHeight="500" id="response-200" />`);
+
+        expect(query.markdown).toContain(`#### <span className="text-orange-500">416</span>
+The requested byte range cannot be satisfied.
+
+**Headers**
+- **Content-Range** (string): The range of the full file`);
+
+        expect(query.markdown).not.toContain('response-416');
+      });
+
+      it('only writes response schema files for responses that have a body', async () => {
+        await plugin(config, {
+          services: [{ path: join(openAPIExamples, 'bodyless-responses.yml'), id: 'file-api' }],
+        });
+
+        const files = await fs.readdir(join(catalogDir, 'services', 'file-api', 'queries', 'getFile'));
+        expect(files).toEqual(['index.mdx', 'response-200.json']);
       });
     });
   });
