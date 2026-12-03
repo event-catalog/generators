@@ -665,7 +665,15 @@ const processMessagesForOpenAPISpec = async (
     const group = getMessageGroup(operation, options.groupMessagesBy, groupablePrefixes);
     // Messages the operation triggers (x-eventcatalog-triggers), e.g. a command the API publishes to a queue
     const triggers: NonNullable<Pointer['triggers']> = [];
-    for (const trigger of operation.triggers || []) {
+    // SendsPointer has no `triggers` field, so triggers only apply to received messages
+    if (messageAction === 'sends' && operation.triggers?.length) {
+      console.warn(
+        chalk.yellow(
+          `  - x-eventcatalog-triggers: ignored on ${message.id}, triggers are only supported when x-eventcatalog-message-action is 'receives'`
+        )
+      );
+    }
+    for (const trigger of messageAction === 'sends' ? [] : operation.triggers || []) {
       const resolved = await findMessageInCatalog(trigger.id, trigger.version);
       if (!resolved) {
         console.warn(

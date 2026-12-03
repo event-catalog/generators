@@ -1,0 +1,28 @@
+openapi: '3.0.0'
+info:
+  title: Orders API
+  version: 1.0.0
+paths:
+  /orders:
+    post:
+      operationId: placeOrder
+      summary: Place an order
+      x-eventcatalog-message-type: command
+      # plain string entry, no version: resolves to the latest version in the catalog
+      x-eventcatalog-triggers:
+        - ProcessOrder
+      responses:
+        '202':
+          description: Accepted
+  /orders/notify:
+    post:
+      operationId: notifyOrder
+      summary: Notify about an order
+      x-eventcatalog-message-type: event
+      x-eventcatalog-message-action: sends
+      # triggers are not supported on sends and must be ignored
+      x-eventcatalog-triggers:
+        - id: ProcessOrder
+      responses:
+        '202':
+          description: Accepted
